@@ -266,7 +266,7 @@ class PostmortemService:
             "notes": checked.notes,
             "rule_applied": None,
         }
-        stored = self.store.save(record, render_markdown(record))
+        stored = self.store.save(record)
         return render_markdown(stored)
 
     def _ask(self, instructions: str, packet: Any, *, extra: str = "") -> tuple[dict[str, Any] | None, str, str, str]:

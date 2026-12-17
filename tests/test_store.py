@@ -49,26 +49,31 @@ class StoreTests(unittest.TestCase):
         self.store = store_mod.ReportStore(self.root)
 
     def test_save_allocates_increasing_ids(self):
-        first = self.store.save(make_record(), "")
-        second = self.store.save(make_record("Other"), "")
+        first = self.store.save(make_record())
+        second = self.store.save(make_record("Other"))
         self.assertEqual(first["id"], 1)
         self.assertEqual(second["id"], 2)
 
     def test_files_written(self):
-        record = self.store.save(make_record(), "")
+        record = self.store.save(make_record())
         json_path = self.root / "reports" / "001.json"
         md_path = self.root / "reports" / "001.md"
         self.assertTrue(json_path.exists())
         self.assertTrue(md_path.exists())
         loaded = json.loads(json_path.read_text(encoding="utf-8"))
         self.assertEqual(loaded["report"]["headline"], record["report"]["headline"])
-        self.assertIn("# Postmortem: Headline", md_path.read_text(encoding="utf-8"))
+        markdown = md_path.read_text(encoding="utf-8")
+        self.assertIn("# Postmortem: Headline", markdown)
+        # The first write renders after the id is assigned, so the footer names report 1.
+        self.assertIn("/postmortem apply 1", markdown)
+        self.assertIn("_Postmortem #1", markdown)
+        self.assertNotIn("apply 0", markdown)
         self.assertEqual(json.loads((self.root / "state.json").read_text())["next_id"], 2)
 
     def test_ids_are_not_reused_after_delete(self):
-        self.store.save(make_record(), "")
+        self.store.save(make_record())
         self.store.delete(1)
-        again = self.store.save(make_record("Third"), "")
+        again = self.store.save(make_record("Third"))
         self.assertEqual(again["id"], 2)
 
     def test_load_missing_and_corrupt(self):
@@ -81,15 +86,15 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(skipped, 1)
 
     def test_list_sorted_and_skips_junk(self):
-        self.store.save(make_record("One"), "")
-        self.store.save(make_record("Two"), "")
+        self.store.save(make_record("One"))
+        self.store.save(make_record("Two"))
         (self.root / "reports" / "notes.txt").write_text("ignore me", encoding="utf-8")
         records, skipped = self.store.list()
         self.assertEqual([r["id"] for r in records], [1, 2])
         self.assertEqual(skipped, 0)
 
     def test_update_rewrites_markdown(self):
-        record = self.store.save(make_record(), "")
+        record = self.store.save(make_record())
         record["rule_applied"] = {"outcome": "saved", "at": "2026-12-16T10:01:00-05:00", "pending_id": "", "message": ""}
         self.store.update(record)
         text = (self.root / "reports" / "001.md").read_text(encoding="utf-8")
@@ -97,7 +102,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.load(1)["rule_applied"]["outcome"], "saved")
 
     def test_delete_reports_result(self):
-        self.store.save(make_record(), "")
+        self.store.save(make_record())
         self.assertTrue(self.store.delete(1))
         self.assertFalse(self.store.delete(1))
         self.assertIsNone(self.store.load(1))
@@ -106,7 +111,7 @@ class StoreTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
 
         def save_one(index: int) -> int:
-            saved = store_mod.ReportStore(self.root).save(make_record(f"Concurrent {index}"), "")
+            saved = store_mod.ReportStore(self.root).save(make_record(f"Concurrent {index}"))
             return int(saved["id"])
 
         with ThreadPoolExecutor(max_workers=8) as pool:

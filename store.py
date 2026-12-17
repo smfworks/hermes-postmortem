@@ -134,7 +134,12 @@ class ReportStore:
 
     # -------------------------------------------------------------- records
 
-    def save(self, record: dict[str, Any], markdown: str) -> dict[str, Any]:
+    def save(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Allocate an id, then render the one-pager from the stored record.
+
+        The markdown is rendered after the id is assigned, so the footer carries the
+        real report number on the first write (not just after a later `update`).
+        """
         from .report import render_markdown
 
         stored = dict(record)
@@ -142,8 +147,7 @@ class ReportStore:
         stored["id"] = stored_id
         stored["schema_version"] = SCHEMA_VERSION
         _atomic_write_text(self.json_path(stored_id), json.dumps(stored, ensure_ascii=False, indent=2) + "\n")
-        body = markdown if markdown else render_markdown(stored)
-        _atomic_write_text(self.markdown_path(stored_id), body + "\n")
+        _atomic_write_text(self.markdown_path(stored_id), render_markdown(stored) + "\n")
         return stored
 
     def update(self, record: dict[str, Any]) -> dict[str, Any]:
