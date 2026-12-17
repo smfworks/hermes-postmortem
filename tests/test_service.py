@@ -95,6 +95,10 @@ class WriteReportTests(ServiceTestCase):
         self.assertEqual(record["model"], "fake-model")
         self.assertEqual(record["rows_included"], 4)
         self.assertTrue((self.root / "reports" / "001.md").exists())
+        # The saved one-pager carries the allocated id too (not a pre-allocation 0).
+        saved_markdown = (self.root / "reports" / "001.md").read_text(encoding="utf-8")
+        self.assertIn("/postmortem apply 1", saved_markdown)
+        self.assertNotIn("apply 0", saved_markdown)
 
     def test_current_session_used_when_no_token(self):
         self.build([good_draft()])

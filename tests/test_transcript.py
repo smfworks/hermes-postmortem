@@ -126,6 +126,37 @@ class PersistenceIntegrationTests(unittest.TestCase):
         ids = [item.session_id for item in self.gateway.recent_sessions(20, owner=owner)]
         self.assertEqual(ids, [owned])
 
+    def test_z_hidden_root_chain_is_listed_and_resolvable_for_its_owner(self):
+        # Bot Mode hides its chain's root row. Hermes' recent browse drops a chain whose
+        # root is hidden, so an owner without a session-key lookup could never pick its
+        # own chat via `last` or the session list.
+        hidden_key = "key-hidden"
+        root = make_session(
+            "pm-hidden-root",
+            messages=None,
+            source="gateway",
+            session_key=hidden_key,
+            user_id="u-h",
+            chat_id="c-h",
+            hidden=True,
+            end_reason="compression",
+        )
+        tip = make_session(
+            "pm-hidden-tip",
+            messages=None,
+            source="gateway",
+            session_key=hidden_key,
+            user_id="u-h",
+            chat_id="c-h",
+            parent_session_id=root,
+        )
+        owner = transcript.Owner(session_key=hidden_key)
+        sid, err = self.gateway.resolve_session("last", owner=owner)
+        self.assertIsNone(err)
+        self.assertEqual(sid, tip)
+        ids = [item.session_id for item in self.gateway.recent_sessions(10, owner=owner)]
+        self.assertEqual(ids, [tip])
+
     def test_owner_matches_semantics(self):
         key_owner = transcript.Owner(session_key="key-a")
         self.assertTrue(key_owner.matches(transcript.Owner(session_key="key-a")))

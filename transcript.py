@@ -119,6 +119,17 @@ class SessionData:
 
 
 @dataclass
+class ListedSession:
+    """One row of a caller-scoped session listing."""
+
+    session_id: str
+    title: str = ""
+    source: str = ""
+    message_count: int = 0
+    last_active: float | None = None
+
+
+@dataclass
 class Packet:
     lines: list[dict[str, Any]] = field(default_factory=list)
     rows_total: int = 0
@@ -253,12 +264,54 @@ class TranscriptGateway:
         """Recent sessions, newest first. With ``owner``, only that caller's sessions."""
         limit = max(limit, 1)
         with self._open() as store:
-            scan = max(limit, RECENT_LIMIT) if owner is not None else limit
-            entries = list(store.sessions.list_recent_sessions(self._query(scan)))
-            if owner is None:
-                return entries[:limit]
-            matched = [entry for entry in entries if owner.matches(self._session_owner(store, entry.session_id))]
-            return matched[:limit]
+            if owner is not None:
+                owned = self._owned_sessions(store, owner, limit)
+                if owned is not None:
+                    return owned[:limit]
+                scan = max(limit, RECENT_LIMIT)
+                entries = list(store.sessions.list_recent_sessions(self._query(scan)))
+                matched = [entry for entry in entries if owner.matches(self._session_owner(store, entry.session_id))]
+                return matched[:limit]
+            entries = list(store.sessions.list_recent_sessions(self._query(limit)))
+            return entries[:limit]
+
+    @staticmethod
+    def _owned_sessions(store: Any, owner: Owner, limit: int) -> list[ListedSession] | None:
+        """List the caller's sessions by ``session_key``, hidden-root chains included.
+
+        Bot Mode hides its session chain's root row, and the generic recent browse drops
+        a chain whose root is hidden, so the caller's own chat never reached `last`.
+        Listing by the caller's session key with ``include_hidden=True`` returns those
+        chain tips (Hermes projects a compression chain to its tip). Returns None when
+        the caller has no session key; callers then fall back to the recent browse.
+        """
+        caller_key = owner.session_key
+        if not caller_key:
+            return None
+        from persistence.conversation.sessions import SessionOrder, SessionQuery, SessionWindow
+
+        options: dict[str, Any] = {"session_key": caller_key, "include_hidden": True, "order": SessionOrder.LAST_ACTIVE}
+        query = SessionQuery(**options)
+        entries = store.sessions.list_sessions(query, SessionWindow(limit=limit), include_preview=False)
+        listed: list[ListedSession] = []
+        for entry in entries:
+            record = entry.session
+            if not owner.matches(owner_from_record(record)):
+                continue
+            # A projected compression chain lists its root row; the active session is the
+            # chain's tip, i.e. the last id in the lineage Hermes hands back.
+            lineage = tuple(getattr(entry, "lineage_ids", ()) or ())
+            active_id = str(lineage[-1]) if lineage else str(getattr(record, "session_id", "") or "")
+            listed.append(
+                ListedSession(
+                    session_id=active_id,
+                    title=str(getattr(record, "title", "") or ""),
+                    source=str(getattr(record, "source", "") or ""),
+                    message_count=int(getattr(record, "message_count", 0) or 0),
+                    last_active=getattr(entry, "last_active", None),
+                )
+            )
+        return listed
 
     @staticmethod
     def _session_owner(store: Any, session_id: str) -> Owner:
@@ -288,9 +341,16 @@ class TranscriptGateway:
         if not token:
             return None, "I need a session id, or `last`."
         with self._open() as store:
-            recents = list(store.sessions.list_recent_sessions(self._query(RECENT_LIMIT)))
-            if owner is not None:
-                recents = [entry for entry in recents if owner.matches(self._session_owner(store, entry.session_id))]
+            recents: list[Any]
+            owned = self._owned_sessions(store, owner, RECENT_LIMIT) if owner is not None else None
+            if owned is not None:
+                recents = owned
+            else:
+                recents = list(store.sessions.list_recent_sessions(self._query(RECENT_LIMIT)))
+                if owner is not None:
+                    recents = [
+                        entry for entry in recents if owner.matches(self._session_owner(store, entry.session_id))
+                    ]
             lowered = token.lower()
             if lowered in ("last", "latest", "recent"):
                 if not recents:

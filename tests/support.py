@@ -78,6 +78,9 @@ def make_session(
     session_key: str = "",
     user_id: str = "",
     chat_id: str = "",
+    parent_session_id: Any = None,
+    hidden: bool = False,
+    end_reason: str = "",
 ) -> str:
     """Create a session and append messages in the temp state.db."""
     from persistence_assembly import open_persistence, profile_scope
@@ -94,10 +97,15 @@ def make_session(
                 session_key=session_key,
                 user_id=user_id,
                 chat_id=chat_id,
+                parent_session_id=parent_session_id,
             )
         )
         for message in payload:
             writer.messages.append(sid, NewMessage(**message))
+        if end_reason:
+            writer.sessions.end(sid, end_reason)
+        if hidden:
+            writer.sessions.set_hidden(sid, True)
     return sid
 
 
