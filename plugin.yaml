@@ -1,0 +1,20 @@
+name: hermes-postmortem
+version: 1.0.0
+description: Blameless incident reports for Hermes Agent sessions. /postmortem reads the transcript, cites real lines, checks every quote, saves a Markdown one-pager, and offers one reviewer-approved rule.
+author: Liam (SMF Works)
+license: MIT
+homepage: https://github.com/smfworks/hermes-postmortem
+category: productivity
+tags:
+  - postmortem
+  - incident-report
+  - sessions
+  - memory
+  - slash-command
+requires_hermes: ">=1.0.0"
+provides_tools:
+  - postmortem
+provides_hooks: []
+provides_middleware: []
+provides_commands:
+  - postmortem
