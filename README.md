@@ -48,17 +48,25 @@ line (case, quote style, dashes and ellipses are folded; words are never guessed
 | Command | What it does |
 | --- | --- |
 | `/postmortem` | Report on the current session |
-| `/postmortem last` | Report on the most recently active session in this profile |
+| `/postmortem last` | Report on the most recently active session of this chat |
 | `/postmortem <id-prefix>` | Report on a session by id (at least 4 characters) |
-| `/postmortem sessions` | List recent sessions so you can pick one |
+| `/postmortem sessions` | List this chat's recent sessions so you can pick one |
 | `/postmortem list` | List saved reports |
 | `/postmortem show <n>` | Reprint a saved report |
 | `/postmortem apply <n>` | Save that report's rule to memory (asks through Hermes' normal memory approval) |
 | `/postmortem forget <n>` | Delete a saved report. Memory is never changed |
 | `/postmortem help` | Show this list |
 
-The same actions are available as a `postmortem` tool (`action`: `report`, `list`,
-`show`, `apply`, `forget`), so an agent can file a report on its own.
+Session lookup and saved reports are scoped to the caller. You only see sessions and
+reports from the same chat identity (matched on `session_key` when both sides have one,
+otherwise on `user_id` plus `chat_id`). Rows saved before caller identity was recorded
+have no owner fields; they count as one shared empty scope and are not listed for callers
+with a session key.
+
+The agent also has a read-only `postmortem` tool (`action`: `report`, `list`, `show`),
+so it can file or read a report on its own. `apply` and `forget` are not on the tool;
+those two change memory or delete files, so they run only when you type the slash
+command.
 
 ## Install
 
@@ -70,7 +78,7 @@ Installing pins one commit. Run `/postmortem help` in a session to confirm it lo
 
 ## What it saves, and where
 
-Reports go in the plugin's own data folder (inside your Hermes home, `plugin_data/`). It
+Reports go in the plugin's own data folder (inside your Hermes home, `plugin-data/`). It
 keeps `001.json` (the record) and `001.md` (the shareable one-pager). Ids go up and are
 never reused, even after `forget`. A corrupt report file is skipped instead of crashing
 the command.
