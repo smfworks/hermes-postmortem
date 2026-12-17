@@ -36,7 +36,7 @@ class FakeGateway:
         self.sessions = sessions if sessions is not None else {}
         self.recent = recent or []
 
-    def resolve_session(self, token):
+    def resolve_session(self, token, *, owner=None):
         token = (token or "").strip()
         if token in self.sessions:
             return token, None
@@ -48,13 +48,21 @@ class FakeGateway:
             return transcript_mod.SessionData(session_id=session_id, error="no such session in this profile")
         return data
 
-    def recent_sessions(self, limit=8):
+    def recent_sessions(self, limit=8, *, owner=None):
         return list(self.recent)[:limit]
 
 
-def make_data(session_id="sess-1", title="Deploy check", rows=None, count=4):
+def make_data(session_id="sess-1", title="Deploy check", rows=None, count=4, session_key="", user_id="", chat_id=""):
     return transcript_mod.SessionData(
-        session_id=session_id, title=title, source="test", model="session-model", message_count=count or 0, rows=rows if rows is not None else ROWS
+        session_id=session_id,
+        title=title,
+        source="test",
+        session_key=session_key,
+        user_id=user_id,
+        chat_id=chat_id,
+        model="session-model",
+        message_count=count or 0,
+        rows=rows if rows is not None else ROWS,
     )
 
 
@@ -251,6 +259,46 @@ class ListShowApplyForgetTests(ServiceTestCase):
         out = self.service.apply_report(["1"])
         self.assertIn("answered with text, not JSON", out)
 
+    def test_apply_staged_reply_names_memory_approve(self):
+        self._seed()
+        self.ctx.tool_responses["memory"] = {
+            "success": True,
+            "staged": True,
+            "pending_id": "pend-42",
+            "message": "Waiting for your approval.",
+        }
+        out = self.service.apply_report(["1"])
+        self.assertIn("/memory approve pend-42", out)
+        again = self.service.apply_report(["1"])
+        self.assertIn("/memory approve pend-42", again)
+
+    def test_apply_duplicate_reply_is_not_a_fresh_save(self):
+        self._seed()
+        self.ctx.tool_responses["memory"] = json.dumps(
+            {"success": True, "message": "Entry already exists (no duplicate added)."}
+        )
+        out = self.service.apply_report(["1"])
+        self.assertIn("already in memory, so nothing new was saved", out)
+        record = self.store.load(1)
+        self.assertEqual(record["rule_applied"]["outcome"], "duplicate")
+        markdown = (self.root / "reports" / "001.md").read_text(encoding="utf-8")
+        self.assertIn("already in memory", markdown)
+        forgot = self.service.forget_report(["1"])
+        self.assertIn("stays in memory", forgot)
+
+    def test_reports_are_scoped_to_the_caller(self):
+        self.build([good_draft()], sessions={"sess-1": make_data(session_key="owner-a-key")})
+        self.service.write_report("sess-1")
+        other = transcript_mod.Owner(session_key="other-b-key")
+        mine = transcript_mod.Owner(session_key="owner-a-key")
+        self.assertIn("#1", self.service.list_reports(owner=mine))
+        self.assertIn("no saved postmortems yet", self.service.list_reports(owner=other))
+        self.assertIn("No saved postmortem #1", self.service.show_report(["1"], owner=other))
+        self.assertIn("No saved postmortem #1", self.service.apply_report(["1"], owner=other))
+        self.assertIn("No saved postmortem #1", self.service.forget_report(["1"], owner=other))
+        self.assertIsNotNone(self.store.load(1))
+        self.assertIn("# Postmortem:", self.service.show_report(["1"], owner=mine))
+
     def test_forget_deletes_and_mentions_memory(self):
         self._seed()
         self.ctx.tool_responses["memory"] = json.dumps({"success": True, "message": "ok"})
@@ -271,10 +319,12 @@ class RoutingTests(ServiceTestCase):
         self.assertIn("/postmortem apply <n>", self.service.command("help"))
         self.assertIn("/postmortem apply <n>", self.service.command("?"))
 
-    def test_empty_command_reports_on_last(self):
+    def test_empty_command_with_no_session_id_asks_instead_of_guessing_last(self):
         self.build([good_draft()])
         out = self.service.command("")
-        self.assertIn("found none matching `last`", out)
+        self.assertIn("don't have a session id for this chat", out)
+        self.assertNotIn("found none matching `last`", out)
+        self.assertEqual(self.store.list()[0], [])
 
     def test_unknown_subcommand(self):
         self.build([])
@@ -300,6 +350,16 @@ class RoutingTests(ServiceTestCase):
         self.assertIn("#1", self.service.tool({"action": "list"}))
         self.assertIn("`report_id` is required", self.service.tool({"action": "show"}))
         self.assertIn("Unknown action", self.service.tool({"action": "dance"}))
+
+    def test_tool_is_read_only_for_apply_and_forget(self):
+        self.build([good_draft()])
+        self.service.write_report("sess-1")
+        for action in ("apply", "forget"):
+            out = self.service.tool({"action": action, "report_id": 1})
+            self.assertIn("read-only", out)
+            self.assertIn(f"/postmortem {action} 1", out)
+        self.assertEqual(self.ctx.tool_calls, [])
+        self.assertIsNotNone(self.store.load(1))
 
     def test_sessions_listing(self):
         recent = [

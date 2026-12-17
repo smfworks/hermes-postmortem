@@ -14,11 +14,54 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 PLUGIN_NAME = "hermes-postmortem"
 SCHEMA_VERSION = 1
+_ID_LOCK_NAME = ".allocate.lock"
+_ID_LOCK_WAIT_SECONDS = 10.0
+_ID_LOCK_STALE_SECONDS = 30.0
+
+
+@contextmanager
+def _directory_lock(lock_path: Path, *, wait: float, stale: float) -> Iterator[None]:
+    """Exclusive lock file, so read-modify-write of the id counter is safe across callers.
+
+    O_CREAT|O_EXCL makes exactly one caller win create; the others wait. A lock file
+    older than ``stale`` seconds is assumed abandoned (a crashed process) and removed.
+    """
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            handle = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            try:
+                stale_enough = time.time() - lock_path.stat().st_mtime > stale
+            except OSError:
+                stale_enough = False
+            if stale_enough:
+                try:
+                    lock_path.unlink()
+                    continue
+                except OSError:
+                    pass
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"timed out waiting for the lock at {lock_path}")
+            time.sleep(0.02)
+        else:
+            os.close(handle)
+            break
+    try:
+        yield
+    finally:
+        try:
+            lock_path.unlink()
+        except OSError:
+            pass
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -82,10 +125,12 @@ class ReportStore:
         return highest
 
     def allocate_id(self) -> int:
-        state = self._read_state()
-        report_id = max(state["next_id"], self._highest_existing() + 1)
-        _atomic_write_text(self.state_path, json.dumps({"next_id": report_id + 1}) + "\n")
-        return report_id
+        lock_path = self.root / _ID_LOCK_NAME
+        with _directory_lock(lock_path, wait=_ID_LOCK_WAIT_SECONDS, stale=_ID_LOCK_STALE_SECONDS):
+            state = self._read_state()
+            report_id = max(state["next_id"], self._highest_existing() + 1)
+            _atomic_write_text(self.state_path, json.dumps({"next_id": report_id + 1}) + "\n")
+            return report_id
 
     # -------------------------------------------------------------- records
 

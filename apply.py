@@ -25,7 +25,7 @@ except Exception:  # pragma: no cover - only when core's module layout changes
 
 @dataclass
 class ApplyOutcome:
-    outcome: str  # "saved" | "staged" | "failed"
+    outcome: str  # "saved" | "duplicate" | "staged" | "failed"
     message: str = ""
     pending_id: str = ""
 
@@ -41,6 +41,12 @@ def apply_rule(
     text = " ".join((rule_text or "").split())
     if not text:
         return ApplyOutcome("failed", "the rule text is empty, so nothing was saved")
+    if "\u00a7" in text:
+        return ApplyOutcome(
+            "failed",
+            "the rule text contains \u00a7, which Hermes memory uses to separate entries; "
+            "take that character out of the rule and apply it again",
+        )
 
     if store is None:
         loader = load_store or _default_load_store
@@ -76,7 +82,10 @@ def apply_rule(
         return ApplyOutcome("staged", message, pending_id)
 
     if data.get("success") is True:
-        detail = str(data.get("message") or "saved to memory")
+        detail = " ".join(str(data.get("message") or "saved to memory").split())
+        lowered = detail.lower()
+        if "already exists" in lowered or "no duplicate added" in lowered:
+            return ApplyOutcome("duplicate", detail)
         return ApplyOutcome("saved", detail)
 
     error = data.get("error") or data.get("message") or "the memory tool refused the write"

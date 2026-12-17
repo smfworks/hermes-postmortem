@@ -252,6 +252,7 @@ def canonicalize_markers(text: str, n_lines: int) -> tuple[str, set[int], int]:
 def strip_markers(text: str, n_lines: int) -> str:
     cleaned, _, _ = canonicalize_markers(text, n_lines)
     without = _MARKER.sub("", cleaned)
+    without = without.replace("\u00a7", " ")  # memory uses \u00a7 to separate entries
     without = " ".join(without.split())
     without = re.sub(r"\s+([.,;:!?])", r"\1", without)
     return without.strip(" \"'`").strip()
@@ -293,6 +294,27 @@ def parse_json_object(text: str) -> dict[str, Any] | None:
 
 # ------------------------------------------------------------ report checking
 
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "mr.", "mrs.", "ms.", "dr.", "st.", "no.")
+
+
+def _sentences(text: str) -> list[str]:
+    """Split a field into sentences, keeping common abbreviations glued on."""
+    merged: list[str] = []
+    for piece in _SENTENCE_BREAK.split(text):
+        piece = piece.strip()
+        if not piece:
+            continue
+        if merged and merged[-1].lower() in _SENTENCE_ABBREVIATIONS:
+            merged[-1] = f"{merged[-1]} {piece}"
+        else:
+            merged.append(piece)
+    return merged
+
+
+def _uncited_sentences(text: str) -> list[str]:
+    return [sentence for sentence in _sentences(text) if not _MARKER.search(sentence)]
+
 
 def _check_field(raw_value: Any, n_lines: int, label: str, issues: list[str], notes: list[str], *, required: bool) -> str:
     cleaned, valid, invalid = canonicalize_markers(clean_text(raw_value), n_lines)
@@ -304,6 +326,13 @@ def _check_field(raw_value: Any, n_lines: int, label: str, issues: list[str], no
         return ""
     if not valid:
         issues.append(f"{label} has no [Ln] citation that exists in the transcript")
+        return cleaned
+    uncited = _uncited_sentences(cleaned)
+    if uncited:
+        issues.append(
+            f"{label} has {len(uncited)} sentence(s) with no [Ln] citation; every sentence needs one "
+            f"(first uncited: {uncited[0][:120]!r})"
+        )
     return cleaned
 
 
@@ -390,10 +419,16 @@ def validate_report(raw: Any, packet_lines: list[dict[str, Any]]) -> ValidationR
         notes.append(f"dropped {len(dropped)} timeline item(s) that did not match the transcript")
 
     rule_raw = raw.get("rule") if isinstance(raw.get("rule"), dict) else {}
-    rule_text = strip_markers(clean_text(rule_raw.get("text")), n_lines)
+    rule_source_text = clean_text(rule_raw.get("text"))
+    rule_text = strip_markers(rule_source_text, n_lines)
     rule_why = _check_field(rule_raw.get("why"), n_lines, "rule.why", issues, notes, required=True)
     if not rule_text:
         issues.append("rule.text is empty")
+    elif "\u00a7" in rule_source_text:
+        issues.append(
+            "rule.text contains \u00a7, which Hermes memory uses to separate entries; "
+            "take that character out of the rule"
+        )
     elif len(rule_text) > MAX_RULE_CHARS:
         issues.append(
             f"rule.text is {len(rule_text)} characters long; it must be {MAX_RULE_CHARS} or fewer"
@@ -509,9 +544,14 @@ def render_markdown(record: dict[str, Any]) -> str:
     outcome = applied.get("outcome")
     if outcome == "saved":
         out.append(f"_Rule saved to memory {_format_when(applied.get('at'))}._")
+    elif outcome == "duplicate":
+        out.append("_Rule was already in memory, so nothing new was added._")
     elif outcome == "staged":
         pending = applied.get("pending_id") or "?"
-        out.append(f"_Rule is waiting for memory approval (pending id {pending})._")
+        out.append(
+            f"_Rule is waiting for memory approval (pending id {pending}). "
+            f"Approve with `/memory approve {pending}`._"
+        )
     else:
         out.append(f"_Keep this rule: `/postmortem apply {rid}`_")
     out.append("")

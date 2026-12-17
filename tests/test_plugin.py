@@ -21,7 +21,7 @@ class RegistrationTests(unittest.TestCase):
         self.assertIn("postmortem", ctx.tools)
         tool = ctx.tools["postmortem"]
         self.assertEqual(tool["toolset"], "postmortem")
-        self.assertEqual(tool["schema"]["parameters"]["properties"]["action"]["enum"], ["report", "list", "show", "apply", "forget"])
+        self.assertEqual(tool["schema"]["parameters"]["properties"]["action"]["enum"], ["report", "list", "show"])
         self.assertIn("postmortem", ctx.commands)
         command = ctx.commands["postmortem"]
         self.assertTrue(callable(command["handler"]))
@@ -68,6 +68,16 @@ class RegistrationTests(unittest.TestCase):
         with unittest.mock.patch.object(service_mod.PostmortemService, "command", side_effect=RuntimeError("kaboom")):
             out = ctx.commands["postmortem"]["handler"]("help")
         self.assertIn("Postmortem failed: RuntimeError: kaboom", out)
+
+    def test_tool_refuses_apply_and_forget(self):
+        ctx = FakeCtx([])
+        plugin.register(ctx)
+        handler = ctx.tools["postmortem"]["handler"]
+        for action in ("apply", "forget"):
+            out = handler({"action": action, "report_id": 1})
+            self.assertIn("read-only", out)
+            self.assertIn(f"/postmortem {action} 1", out)
+        self.assertEqual(ctx.tool_calls, [])
 
 
 class EndToEndTests(unittest.TestCase):

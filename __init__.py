@@ -26,14 +26,28 @@ def register(ctx) -> None:
 
     def postmortem_tool(args, *, session_id="", **kwargs):
         try:
-            return service.tool(args or {}, session_id=session_id or "")
+            return service.tool(
+                args or {},
+                session_id=session_id or "",
+                platform=kwargs.get("platform") or "",
+                source=kwargs.get("source"),
+                session_key=kwargs.get("session_key") or "",
+            )
         except Exception as exc:  # a plugin bug must not take down the agent loop
             logger.exception("hermes-postmortem: tool error: %s", exc)
             return f"Postmortem failed: {type(exc).__name__}: {exc}"
 
-    def _handle_postmortem(raw_args: str, *, session_id: str = "", platform: str = "", source=None) -> str:
+    def _handle_postmortem(
+        raw_args: str, *, session_id: str = "", platform: str = "", source=None, session_key: str = ""
+    ) -> str:
         try:
-            return service.command(raw_args or "", session_id=session_id or "", platform=platform, source=source)
+            return service.command(
+                raw_args or "",
+                session_id=session_id or "",
+                platform=platform,
+                source=source,
+                session_key=session_key or "",
+            )
         except Exception as exc:
             logger.exception("hermes-postmortem: command error: %s", exc)
             return f"Postmortem failed: {type(exc).__name__}: {exc}"

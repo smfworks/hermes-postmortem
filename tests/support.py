@@ -69,7 +69,16 @@ DEFAULT_MESSAGES: list[dict[str, Any]] = [
 ]
 
 
-def make_session(session_id: str, messages: list[dict[str, Any]] | None = None, *, source: str = "test", model: str = "fake-model") -> str:
+def make_session(
+    session_id: str,
+    messages: list[dict[str, Any]] | None = None,
+    *,
+    source: str = "test",
+    model: str = "fake-model",
+    session_key: str = "",
+    user_id: str = "",
+    chat_id: str = "",
+) -> str:
     """Create a session and append messages in the temp state.db."""
     from persistence_assembly import open_persistence, profile_scope
     from persistence.conversation.messages import NewMessage
@@ -77,7 +86,16 @@ def make_session(session_id: str, messages: list[dict[str, Any]] | None = None, 
 
     payload = DEFAULT_MESSAGES if messages is None else messages
     with open_persistence(profile_scope()) as writer:
-        sid = writer.sessions.create(NewSession(session_id=session_id, source=source, model=model))
+        sid = writer.sessions.create(
+            NewSession(
+                session_id=session_id,
+                source=source,
+                model=model,
+                session_key=session_key,
+                user_id=user_id,
+                chat_id=chat_id,
+            )
+        )
         for message in payload:
             writer.messages.append(sid, NewMessage(**message))
     return sid

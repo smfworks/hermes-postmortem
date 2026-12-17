@@ -107,6 +107,37 @@ class PersistenceIntegrationTests(unittest.TestCase):
         data = self.gateway.read_session("zzzz-not-a-session")
         self.assertNotEqual(data.error, "")
 
+    def test_z_owner_filter_scopes_last_and_prefix(self):
+        owned = make_session(
+            "pm-own-aaa", messages=None, source="gateway", session_key="key-a", user_id="u-a", chat_id="c-a"
+        )
+        make_session("pm-unowned-bbb", messages=None, source="cli")
+        owner = transcript.Owner(session_key="key-a")
+        sid, err = self.gateway.resolve_session("last", owner=owner)
+        self.assertIsNone(err)
+        self.assertEqual(sid, owned)
+        sid, err = self.gateway.resolve_session("pm-own", owner=owner)
+        self.assertIsNone(err)
+        self.assertEqual(sid, owned)
+        _, err = self.gateway.resolve_session("pm-unowned-bbb", owner=owner)
+        self.assertIsNotNone(err)
+        _, err = self.gateway.resolve_session("pm-own-aaa", owner=transcript.Owner())
+        self.assertIsNotNone(err)
+        ids = [item.session_id for item in self.gateway.recent_sessions(20, owner=owner)]
+        self.assertEqual(ids, [owned])
+
+    def test_owner_matches_semantics(self):
+        key_owner = transcript.Owner(session_key="key-a")
+        self.assertTrue(key_owner.matches(transcript.Owner(session_key="key-a")))
+        self.assertFalse(key_owner.matches(transcript.Owner(session_key="key-b")))
+        self.assertFalse(key_owner.matches(transcript.Owner()))
+        self.assertTrue(transcript.Owner().matches(transcript.Owner()))
+        by_chat = transcript.Owner(user_id="u-a", chat_id="c-a")
+        self.assertTrue(by_chat.matches(transcript.Owner(user_id="u-a", chat_id="c-a")))
+        self.assertFalse(by_chat.matches(transcript.Owner(user_id="u-a", chat_id="c-b")))
+        self.assertTrue(transcript.Owner(platform="cli").empty)
+        self.assertTrue(transcript.Owner(platform="cli").matches(transcript.Owner(platform="gateway")))
+
     def test_recent_sessions(self):
         entries = self.gateway.recent_sessions(5)
         self.assertGreaterEqual(len(entries), 2)

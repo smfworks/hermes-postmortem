@@ -102,6 +102,32 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(self.store.delete(1))
         self.assertIsNone(self.store.load(1))
 
+    def test_concurrent_saves_get_unique_ids(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def save_one(index: int) -> int:
+            saved = store_mod.ReportStore(self.root).save(make_record(f"Concurrent {index}"), "")
+            return int(saved["id"])
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            ids = list(pool.map(save_one, range(24)))
+        self.assertEqual(len(set(ids)), 24)
+        self.assertEqual(sorted(ids), list(range(1, 25)))
+        records, skipped = self.store.list()
+        self.assertEqual(skipped, 0)
+        self.assertEqual(sorted(int(r["id"]) for r in records), list(range(1, 25)))
+        self.assertFalse((self.root / ".allocate.lock").exists())
+
+    def test_stale_id_lock_is_broken(self):
+        import os
+        import time
+
+        lock = self.root / ".allocate.lock"
+        lock.write_text("stale", encoding="utf-8")
+        old = time.time() - 120
+        os.utime(lock, (old, old))
+        self.assertEqual(self.store.allocate_id(), 1)
+
     def test_empty_list(self):
         records, skipped = self.store.list()
         self.assertEqual((records, skipped), ([], 0))

@@ -24,11 +24,94 @@ CLIP_TOOL_ARGS = 200
 RECENT_LIMIT = 50
 
 
+@dataclass(frozen=True)
+class Owner:
+    """Who a session or report belongs to, in Hermes' own session-row terms.
+
+    ``session_key`` is the strongest match (it already folds platform, chat and user);
+    ``user_id`` plus ``chat_id`` is the fallback. An owner carrying none of those three
+    is "unowned", and an unowned caller only ever matches other unowned rows, so a
+    caller without an identity can never read or delete somebody else's reports.
+    ``platform`` is informational and never decides a match.
+    """
+
+    session_key: str = ""
+    user_id: str = ""
+    chat_id: str = ""
+    platform: str = ""
+
+    @property
+    def empty(self) -> bool:
+        return not (self.session_key or self.user_id or self.chat_id)
+
+    def matches(self, other: "Owner") -> bool:
+        if self.empty or other.empty:
+            return self.empty and other.empty
+        if self.session_key and other.session_key:
+            return self.session_key == other.session_key
+        if self.user_id and other.user_id:
+            return self.user_id == other.user_id and self.chat_id == other.chat_id
+        return False
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "session_key": self.session_key,
+            "user_id": self.user_id,
+            "chat_id": self.chat_id,
+            "platform": self.platform,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "Owner":
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(
+            session_key=owner_text(raw.get("session_key")),
+            user_id=owner_text(raw.get("user_id")),
+            chat_id=owner_text(raw.get("chat_id")),
+            platform=owner_text(raw.get("platform")),
+        )
+
+
+def owner_text(value: Any) -> str:
+    if value is None:
+        return ""
+    value = getattr(value, "value", value)
+    return str(value).strip()
+
+
+def owner_from_record(record: Any) -> Owner:
+    """Owner of a stored SessionRecord (empty Owner when the row carries no identity)."""
+    if record is None:
+        return Owner()
+    return Owner(
+        session_key=owner_text(getattr(record, "session_key", "")),
+        user_id=owner_text(getattr(record, "user_id", "")),
+        chat_id=owner_text(getattr(record, "chat_id", "")),
+        platform=owner_text(getattr(record, "source", "")),
+    )
+
+
+def owner_from_source(source: Any, session_key: str = "") -> Owner:
+    """Owner of the caller, from the SessionSource the gateway passes to a command."""
+    if source is None:
+        return Owner()
+    return Owner(
+        session_key=owner_text(session_key) or owner_text(getattr(source, "session_key", "")),
+        user_id=owner_text(getattr(source, "user_id", "")),
+        chat_id=owner_text(getattr(source, "chat_id", "")),
+        platform=owner_text(getattr(source, "platform", "")),
+    )
+
+
 @dataclass
 class SessionData:
     session_id: str
     title: str = ""
     source: str = ""
+    session_key: str = ""
+    user_id: str = ""
+    chat_id: str = ""
     model: str = ""
     message_count: int = 0
     rows: list[Any] = field(default_factory=list)
@@ -166,9 +249,29 @@ class TranscriptGateway:
         with open_persistence_reader(target) as store:
             yield store
 
-    def recent_sessions(self, limit: int = 8) -> list[Any]:
+    def recent_sessions(self, limit: int = 8, *, owner: Owner | None = None) -> list[Any]:
+        """Recent sessions, newest first. With ``owner``, only that caller's sessions."""
+        limit = max(limit, 1)
         with self._open() as store:
-            return list(store.sessions.list_recent_sessions(self._query(max(limit, 1))))
+            scan = max(limit, RECENT_LIMIT) if owner is not None else limit
+            entries = list(store.sessions.list_recent_sessions(self._query(scan)))
+            if owner is None:
+                return entries[:limit]
+            matched = [entry for entry in entries if owner.matches(self._session_owner(store, entry.session_id))]
+            return matched[:limit]
+
+    @staticmethod
+    def _session_owner(store: Any, session_id: str) -> Owner:
+        try:
+            record = store.sessions.get(session_id)
+        except Exception:  # unreadable row: treat as unowned, never as public
+            return Owner()
+        return owner_from_record(record)
+
+    def session_owner(self, session_id: str) -> Owner:
+        """Owner stored on one session row (empty Owner when the row is gone or unowned)."""
+        with self._open() as store:
+            return self._session_owner(store, session_id)
 
     @staticmethod
     def _query(limit: int) -> Any:
@@ -176,13 +279,18 @@ class TranscriptGateway:
 
         return RecentBrowseQuery(limit=limit)
 
-    def resolve_session(self, token: str) -> tuple[str | None, str | None]:
-        """Return (session_id, error_message) for 'last', an exact id, or a unique prefix."""
+    def resolve_session(self, token: str, *, owner: Owner | None = None) -> tuple[str | None, str | None]:
+        """Return (session_id, error_message) for 'last', an exact id, or a unique prefix.
+
+        With ``owner``, only sessions owned by that caller can be resolved.
+        """
         token = (token or "").strip()
         if not token:
             return None, "I need a session id, or `last`."
         with self._open() as store:
             recents = list(store.sessions.list_recent_sessions(self._query(RECENT_LIMIT)))
+            if owner is not None:
+                recents = [entry for entry in recents if owner.matches(self._session_owner(store, entry.session_id))]
             lowered = token.lower()
             if lowered in ("last", "latest", "recent"):
                 if not recents:
@@ -208,7 +316,7 @@ class TranscriptGateway:
                 record = store.sessions.get(token)
             except Exception:
                 record = None
-            if record is not None:
+            if record is not None and (owner is None or owner.matches(owner_from_record(record))):
                 return getattr(record, "session_id", token), None
             return None, (
                 f"I looked at the {len(recents)} most recent sessions and found none matching `{token}`. "
@@ -236,6 +344,9 @@ class TranscriptGateway:
             session_id=session_id,
             title=(getattr(record, "title", "") or "").strip() if record is not None else "",
             source=(getattr(record, "source", "") or "") if record is not None else "",
+            session_key=(getattr(record, "session_key", "") or "") if record is not None else "",
+            user_id=(getattr(record, "user_id", "") or "") if record is not None else "",
+            chat_id=(getattr(record, "chat_id", "") or "") if record is not None else "",
             model=(getattr(record, "model", "") or "") if record is not None else "",
             message_count=int(getattr(record, "message_count", 0) or 0) if record is not None else len(rows),
             rows=rows,

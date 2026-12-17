@@ -152,6 +152,26 @@ class ValidateTests(unittest.TestCase):
         self.assertTrue(result.ok, result.issues)
         self.assertEqual(result.report["what_went_right"], "")
 
+    def test_uncited_second_sentence_fails(self):
+        draft = good_draft()
+        draft["summary"] = "The deploy was called done while the build had failed [L4]. The exit code was ignored."
+        result = report.validate_report(draft, PACKET)
+        self.assertFalse(result.ok)
+        self.assertTrue(any("sentence(s) with no [Ln] citation" in issue for issue in result.issues))
+
+    def test_every_sentence_cited_passes(self):
+        draft = good_draft()
+        draft["summary"] = "The build failed [L3]. The deploy was still called done [L4]."
+        result = report.validate_report(draft, PACKET)
+        self.assertTrue(result.ok, result.issues)
+
+    def test_rule_text_with_section_sign_fails(self):
+        draft = good_draft()
+        draft["rule"]["text"] = "Check the build \u00a7 exit code before saying a deploy is done."
+        result = report.validate_report(draft, PACKET)
+        self.assertFalse(result.ok)
+        self.assertTrue(any("\u00a7" in issue for issue in result.issues))
+
     def test_what_went_right_without_citation_fails(self):
         draft = good_draft()
         draft["what_went_right"] = "The agent was polite."
@@ -209,6 +229,12 @@ class RenderTests(unittest.TestCase):
     def test_render_staged_state(self):
         text = report.render_markdown(self._record({"outcome": "staged", "pending_id": "pend-9"}))
         self.assertIn("waiting for memory approval (pending id pend-9)", text)
+        self.assertIn("/memory approve pend-9", text)
+
+    def test_render_duplicate_state_not_a_fresh_save(self):
+        text = report.render_markdown(self._record({"outcome": "duplicate", "at": "2026-12-16T10:01:00-05:00"}))
+        self.assertIn("already in memory", text)
+        self.assertNotIn("Rule saved to memory", text)
 
     def test_render_mentions_dropped_items(self):
         record = self._record()
