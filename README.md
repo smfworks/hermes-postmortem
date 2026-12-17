@@ -59,7 +59,9 @@ line (case, quote style, dashes and ellipses are folded; words are never guessed
 
 Session lookup and saved reports are scoped to the caller. You only see sessions and
 reports from the same chat identity (matched on `session_key` when both sides have one,
-otherwise on `user_id` plus `chat_id`).
+otherwise on `user_id` plus `chat_id`). Rows saved before caller identity was recorded
+have no owner fields; they count as one shared empty scope and are not listed for callers
+with a session key.
 
 The agent also has a read-only `postmortem` tool (`action`: `report`, `list`, `show`),
 so it can file or read a report on its own. `apply` and `forget` are not on the tool;
