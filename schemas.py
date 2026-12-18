@@ -21,8 +21,9 @@ POSTMORTEM: dict = {
             "session_id": {
                 "type": "string",
                 "description": (
-                    "For action=report: a session id or unambiguous prefix, or 'last' for the "
-                    "most recently active session. Leave it out to report on the current session."
+                    "For action=report: a session id or unambiguous prefix from the current chat, or "
+                    "'last' for the most recently active session in this chat. Leave it out to report "
+                    "on the current session."
                 ),
             },
             "report_id": {

@@ -174,6 +174,37 @@ class PersistenceIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(len(entries), 2)
         self.assertEqual(entries[0].session_id, self.sid_b)
 
+    def test_zz_cross_chat_id_of_same_user_is_explained_not_hidden(self):
+        other = make_session(
+            "pm-other-chat-ccc",
+            messages=None,
+            source="tui",
+            session_key="key-a:other-chat",
+            user_id="u-a",
+            chat_id="c-other",
+        )
+        owner = transcript.Owner(session_key="key-a", user_id="u-a", chat_id="c-a")
+        sid, err = self.gateway.resolve_session(other, owner=owner)
+        self.assertIsNone(sid)
+        self.assertIn("another chat of yours", err)
+        self.assertNotIn("found none matching", err)
+
+        _, missing = self.gateway.resolve_session("zzzz-not-a-session", owner=owner)
+        self.assertIn("found none matching", missing)
+        self.assertIn("in this chat", missing)
+
+        stranger = make_session(
+            "pm-stranger-chat",
+            messages=None,
+            source="gateway",
+            session_key="key-z",
+            user_id="u-z",
+            chat_id="c-z",
+        )
+        _, stranger_err = self.gateway.resolve_session(stranger, owner=owner)
+        self.assertIn("found none matching", stranger_err)
+        self.assertNotIn("another chat of yours", stranger_err)
+
 
 if __name__ == "__main__":
     unittest.main()
