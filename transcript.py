@@ -352,9 +352,10 @@ class TranscriptGateway:
                         entry for entry in recents if owner.matches(self._session_owner(store, entry.session_id))
                     ]
             lowered = token.lower()
+            scope = "in this chat" if owner is not None and not owner.empty else "in this profile"
             if lowered in ("last", "latest", "recent"):
                 if not recents:
-                    return None, "No sessions found in this profile."
+                    return None, f"No sessions found {scope}."
                 return recents[0].session_id, None
             exact = [entry for entry in recents if entry.session_id == token]
             if exact:
@@ -376,10 +377,20 @@ class TranscriptGateway:
                 record = store.sessions.get(token)
             except Exception:
                 record = None
-            if record is not None and (owner is None or owner.matches(owner_from_record(record))):
-                return getattr(record, "session_id", token), None
+            if record is not None:
+                row_owner = owner_from_record(record)
+                if owner is None or owner.matches(row_owner):
+                    return getattr(record, "session_id", token), None
+                if owner.user_id and row_owner.user_id and owner.user_id == row_owner.user_id:
+                    return None, (
+                        f"Session `{token}` belongs to another chat of yours, not this one. "
+                        "`/postmortem` only reads the sessions of the chat you are in, so run "
+                        "`/postmortem` from that chat, or pick one from `/postmortem sessions`."
+                    )
+            count = len(recents)
+            noun = "session" if count == 1 else "sessions"
             return None, (
-                f"I looked at the {len(recents)} most recent sessions and found none matching `{token}`. "
+                f"I looked at the {count} recent {noun} {scope} and found none matching `{token}`. "
                 "Try `/postmortem sessions`."
             )
 

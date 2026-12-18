@@ -33,9 +33,9 @@ HELP_TEXT = """\
 /postmortem - a blameless incident report from a Hermes session
 
 /postmortem              report on this session
-/postmortem last         report on the most recently active session
-/postmortem <id>         report on that session (any unambiguous prefix)
-/postmortem sessions     recent sessions with their ids
+/postmortem last         report on the most recently active session in this chat
+/postmortem <id>         report on a session in this chat (any unambiguous prefix)
+/postmortem sessions     recent sessions in this chat, with their ids
 /postmortem list         saved reports
 /postmortem show <n>     reprint report n
 /postmortem apply <n>    save report n's rule to memory (only after you read it)
@@ -361,7 +361,9 @@ class PostmortemService:
         owner = owner if owner is not None else Owner()
         entries = self.gateway.recent_sessions(8, owner=owner)
         if not entries:
-            return "No sessions found in this profile for you."
+            if not owner.empty:
+                return "No sessions found for this chat."
+            return "No sessions found in this profile."
         lines = ["Recent sessions (newest first):"]
         for entry in entries:
             title = f" \u00b7 {entry.title}" if getattr(entry, "title", "") else ""
